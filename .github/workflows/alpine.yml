@@ -22,6 +22,11 @@ jobs:
     - name: Environment preparation
       run: |
         bash .github/scripts/prepare_guestfs.sh
+    - name: Repair and verify retired Alpine 3.20 on manual runs
+      if: github.event_name == 'workflow_dispatch'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash .github/scripts/repair_archived_alpine.sh
     - name: Build Alpine Images
       run: "source \"$RUNNER_TEMP/ci-network.sh\"\nset -euo pipefail\nuploaded_images=0\n\
         export LIBGUESTFS_BACKEND=direct\ndeclare -A alpine_versions\nalpine_versions[\"\
@@ -65,7 +70,7 @@ jobs:
         \ \\\n      --run-command \"echo 'nameserver 8.8.8.8' > /etc/resolv.conf;\
         \ echo 'nameserver 1.1.1.1' >> /etc/resolv.conf\" \\\n      --timezone Asia/Hong_Kong\
         \ \\\n      --append-line \"/etc/conf.d/ntpd:NTPD_OPTS=\\\"-N -p time.apple.com\
-        \ -p time.windows.com\\\"\" \\\n      --upload .github/scripts/install_alpine_packages.sh:/tmp/install-alpine-packages.sh \\\n      --run-command \"sh /tmp/install-alpine-packages.sh\" \\\n      --delete /tmp/install-alpine-packages.sh \\\n      --run-command \"echo '#!/sbin/openrc-run'\
+        \ -p time.windows.com\\\"\" \\\n      --upload .github/scripts/install_alpine_packages.sh:/tmp/install-alpine-packages.sh \\\n      --run-command \"sh /tmp/install-alpine-packages.sh\" \\\n      --delete /tmp/install-alpine-packages.sh \\\n      --upload .github/scripts/rebuild_alpine_initramfs.sh:/tmp/rebuild-alpine-initramfs.sh \\\n      --run-command \"if ls /lib/modules/*-virt >/dev/null 2>&1; then sh /tmp/rebuild-alpine-initramfs.sh; fi\" \\\n      --delete /tmp/rebuild-alpine-initramfs.sh \\\n      --run-command \"echo '#!/sbin/openrc-run'\
         \ > /etc/init.d/qemu-guest-agent\" \\\n      --run-command \"echo 'name=QEMU\
         \ Guest Agent' >> /etc/init.d/qemu-guest-agent\" \\\n      --run-command \"\
         echo 'command=/usr/bin/qemu-ga' >> /etc/init.d/qemu-guest-agent\" \\\n   \

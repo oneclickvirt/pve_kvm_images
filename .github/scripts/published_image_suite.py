@@ -9,7 +9,7 @@ import subprocess
 from release_assets import Publisher
 
 
-def published(publisher):
+def published(publisher, *, all_tags=False):
     releases=[]
     for page in range(1,21):
         batch=publisher.request(publisher.base+f'/releases?per_page=100&page={page}')
@@ -22,9 +22,11 @@ def published(publisher):
         for asset in publisher.assets(release['id']).values():
             name=asset['name']
             if asset.get('state')!='uploaded' or not asset.get('size') or not re.fullmatch(r'[A-Za-z0-9_.-]+\.(qcow2|zip|tar\.xz|tar\.zst)',name):continue
-            old=assets.get(name)
+            # Different release tags may publish distinct disks with the same filename.
+            key = (release['tag_name'], name) if all_tags else name
+            old=assets.get(key)
             if old is None or asset['updated_at']>old['updated_at']:
-                assets[name]=dict(asset,tag=release['tag_name'])
+                assets[key]=dict(asset,tag=release['tag_name'])
     return list(assets.values())
 
 
@@ -59,7 +61,7 @@ def main():
     args=parser.parse_args();repo=os.environ['GITHUB_REPOSITORY']
     publisher=Publisher(repo,os.environ['GH_TOKEN'])
     if args.command=='matrix':
-        assets=published(publisher)
+        assets=published(publisher, all_tags=args.scope != 'smoke')
         if os.environ.get('IMAGE'):
             assets=[a for a in assets if a['name']==os.environ['IMAGE']]
         value=matrix(assets,repo.split('/')[-1],'full' if os.environ.get('IMAGE') else args.scope,args.kind,args.acceleration)
