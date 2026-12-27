@@ -326,6 +326,21 @@ def qemu_guest_diagnostics(disk, accelerated=True):
             print('Offline '+title+' diagnostics unavailable: '+type(error).__name__, file=sys.stderr)
 
 
+def request_ssh_reboot(port, key, password):
+    try:
+        ssh_command(port, key, 'reboot', password)
+    except subprocess.CalledProcessError as error:
+        # SSH can disconnect before the reboot command returns.
+        if error.returncode != 255:
+            raise
+
+
+def retry_unchanged_boot(previous, observed, elapsed, attempted):
+    # QGA guest-shutdown does not acknowledge success. Only retry a live
+    # guest after authenticating and reading its original kernel boot ID.
+    return bool(previous and observed == previous and elapsed >= 45 and not attempted)
+
+
 def qemu_test(folder, disk, acceleration='auto'):
     arch='arm64' if os.uname().machine=='aarch64' else 'amd64'
     accelerated=qemu_accelerated(acceleration)
@@ -395,6 +410,7 @@ def qemu_test(folder, disk, acceleration='auto'):
         last_error='guest execution unavailable';agent_disabled=False
         ssh_errors={}
         began=time.monotonic()
+        reboot_retried=False
         serial_size=-1;serial_changed=began
         while time.monotonic()<deadline:
             if process.poll() is not None: raise RuntimeError('QEMU terminated before guest readiness')
@@ -409,6 +425,16 @@ def qemu_test(folder, disk, acceleration='auto'):
                 try:
                     boot=ssh_command(port,key,CHECK,password)
                     if boot and boot!=previous:transport='SSH';ssh_password=password;return boot
+                    if boot and boot == previous:
+                        ssh_errors.clear()
+                        last_error = 'Guest is reachable but kernel boot ID has not changed'
+                        if retry_unchanged_boot(previous, boot, time.monotonic()-began, reboot_retried):
+                            reboot_retried = True
+                            print(last_error + '; requesting one graceful SSH reboot', flush=True)
+                            request_ssh_reboot(port, key, password)
+                        # Authentication succeeded. Password fallbacks would
+                        # obscure the real diagnostic with permission errors.
+                        break
                 except subprocess.CalledProcessError as error:
                     label='key' if password is None else 'consumer password' if password==consumer_password else 'legacy password'
                     details='\n'.join(part for part in (error.stdout,error.stderr) if part)
@@ -459,11 +485,7 @@ def qemu_test(folder, disk, acceleration='auto'):
             stop();start(bios=next_bios,storage=next_storage);boot=ready(allow_bios=True)
         if boot is None:raise RuntimeError('VM compatibility retry budget exhausted')
         if transport=='SSH':
-            # reboot commonly disconnects SSH before returning a status.
-            # The changed kernel boot_id is the success condition.
-            try:ssh_command(port,key,'reboot',ssh_password)
-            except subprocess.CalledProcessError as error:
-                if error.returncode!=255:raise
+            request_ssh_reboot(port, key, ssh_password)
         else:
             qga_command(sock,'guest-shutdown',{'mode':'reboot'},expect_response=False)
         time.sleep(15);ready(boot)

@@ -17,6 +17,23 @@ spec=importlib.util.spec_from_file_location('hosted_runtime',Path(__file__).reso
 runtime=importlib.util.module_from_spec(spec);spec.loader.exec_module(runtime)
 
 
+class GuestRebootTests(unittest.TestCase):
+    def test_only_unchanged_live_guest_can_retry_once(self):
+        self.assertTrue(runtime.retry_unchanged_boot('id', 'id', 45, False))
+        for previous, observed, elapsed, attempted in [
+                (None, None, 50, False), ('id', '', 50, False),
+                ('id', 'changed', 50, False), ('id', 'id', 44, False),
+                ('id', 'id', 90, True)]:
+            self.assertFalse(runtime.retry_unchanged_boot(previous, observed, elapsed, attempted))
+
+    def test_ssh_reboot_tolerates_disconnect_but_propagates_command_failure(self):
+        with mock.patch.object(runtime, 'ssh_command', side_effect=subprocess.CalledProcessError(255, ['ssh'])):
+            runtime.request_ssh_reboot(22, 'key', None)
+        with mock.patch.object(runtime, 'ssh_command', side_effect=subprocess.CalledProcessError(1, ['ssh'])):
+            with self.assertRaises(subprocess.CalledProcessError):
+                runtime.request_ssh_reboot(22, 'key', None)
+
+
 class CredentialIsolationTests(unittest.TestCase):
     def test_child_commands_do_not_inherit_github_tokens(self):
         with mock.patch.dict(runtime.os.environ, {'GH_TOKEN':'secret-a','GITHUB_TOKEN':'secret-b'}), \
